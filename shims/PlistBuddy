@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Minimal Linux stand-in for macOS /usr/libexec/PlistBuddy."""
+import os
+import plistlib
+import shlex
+import sys
+
+
+def parse_bool(value: str) -> bool:
+    low = value.strip().lower()
+    if low in ("yes", "true", "1"):
+        return True
+    if low in ("no", "false", "0"):
+        return False
+    raise ValueError(f"Unrecognized boolean value: {value}")
+
+
+def convert_value(ptype: str, value: str | None):
+    kind = ptype.lower()
+    if kind == "bool":
+        return parse_bool(value or "false")
+    if kind == "integer":
+        return int(value or "0")
+    if kind == "real":
+        return float(value or "0")
+    if kind == "string":
+        return "" if value is None else str(value)
+    if kind == "dict":
+        return {}
+    if kind == "array":
+        return []
+    raise ValueError(f"Unsupported PlistBuddy type: {ptype}")
+
+
+def split_entry_path(entry: str) -> list[str]:
+    parts = [p for p in entry.split(":") if p != ""]
+    return parts
+
+
+def resolve_parent(root, parts: list[str], create_missing: bool = False):
+    cur = root
+    for part in parts[:-1]:
+        if isinstance(cur, list):
+            cur = cur[int(part)]
+        elif isinstance(cur, dict):
+            if part not in cur:
+                if not create_missing:
+                    raise KeyError(part)
+                cur[part] = {}
+            cur = cur[part]
+        else:
+            raise KeyError(part)
+    return cur, parts[-1]
+
+
+def load_plist(path: str):
+    if not os.path.exists(path):
+        return {}, plistlib.FMT_XML
+    with open(path, "rb") as f:
+        raw = f.read()
+    fmt = plistlib.FMT_BINARY if raw.startswith(b"bplist") else plistlib.FMT_XML
+    data = plistlib.loads(raw)
+    return data, fmt
+
+
+def save_plist(path: str, data, fmt) -> None:
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "wb") as f:
+        plistlib.dump(data, f, fmt=fmt)
+
+
+def run_command(data, cmd_str: str, xml_print: bool):
+    tokens = shlex.split(cmd_str)
+    if not tokens:
+        return False, False
+    op = tokens[0].lower()
+
+    if op == "add":
+        if len(tokens) < 3:
+            raise ValueError(f"Add requires entry and type: {cmd_str}")
+        entry, ptype = tokens[1], tokens[2]
+        val_raw = tokens[3] if len(tokens) >= 4 else None
+        parts = split_entry_path(entry)
+        if not parts:
+            raise ValueError(f"Invalid entry path: {entry}")
+        parent, key = resolve_parent(data, parts, create_missing=True)
+        if isinstance(parent, dict):
+            if key in parent:
+                sys.stderr.write(f'Add: ":{":".join(parts)}" Entry Already Exists\n')
+                return True, False
+            parent[key] = convert_value(ptype, val_raw)
+        elif isinstance(parent, list):
+            val = convert_value(ptype, val_raw)
+            if key == "":
+                parent.append(val)
+            else:
+                parent.insert(int(key), val)
+        else:
+            raise TypeError(f"Cannot add key {key} to non-container")
+        return False, True
+
+    if op == "set":
+        if len(tokens) < 3:
+            raise ValueError(f"Set requires entry and value: {cmd_str}")
+        entry, val_raw = tokens[1], tokens[2]
+        parts = split_entry_path(entry)
+        if not parts:
+            raise ValueError(f"Invalid entry path: {entry}")
+        parent, key = resolve_parent(data, parts, create_missing=False)
+        if isinstance(parent, dict):
+            if key not in parent:
+                sys.stderr.write(f'Set: Entry, ":{":".join(parts)}", Does Not Exist\n')
+                return True, False
+            existing = parent[key]
+            if isinstance(existing, bool):
+                parent[key] = parse_bool(val_raw)
+            elif isinstance(existing, int):
+                parent[key] = int(val_raw)
+            elif isinstance(existing, float):
+                parent[key] = float(val_raw)
+            else:
+                parent[key] = val_raw
+        elif isinstance(parent, list):
+            parent[int(key)] = val_raw
+        else:
+            raise TypeError(f"Cannot set key {key} on non-container")
+        return False, True
+
+    if op == "delete":
+        if len(tokens) < 2:
+            raise ValueError(f"Delete requires entry: {cmd_str}")
+        parts = split_entry_path(tokens[1])
+        if not parts:
+            raise ValueError(f"Invalid entry path: {tokens[1]}")
+        parent, key = resolve_parent(data, parts, create_missing=False)
+        if isinstance(parent, dict):
+            if key not in parent:
+                sys.stderr.write(f'Delete: Entry, ":{":".join(parts)}", Does Not Exist\n')
+                return True, False
+            del parent[key]
+        elif isinstance(parent, list):
+            del parent[int(key)]
+        return False, True
+
+    if op == "print":
+        target = data
+        if len(tokens) >= 2:
+            for part in split_entry_path(tokens[1]):
+                if isinstance(target, list):
+                    target = target[int(part)]
+                elif isinstance(target, dict):
+                    if part not in target:
+                        sys.stderr.write(f'Print: Entry, "{tokens[1]}", Does Not Exist\n')
+                        return True, False
+                    target = target[part]
+                else:
+                    sys.stderr.write(f'Print: Entry, "{tokens[1]}", Does Not Exist\n')
+                    return True, False
+        if xml_print:
+            sys.stdout.buffer.write(plistlib.dumps(target, fmt=plistlib.FMT_XML))
+        elif isinstance(target, bool):
+            print("true" if target else "false")
+        else:
+            print(target)
+        return False, False
+
+    raise ValueError(f"Unsupported PlistBuddy command: {tokens[0]}")
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    xml_mode = False
+    commands: list[str] = []
+    plist_path: str | None = None
+
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "-x":
+            xml_mode = True
+            i += 1
+        elif arg == "-h":
+            print("Usage: PlistBuddy [-x] [-c command] <file.plist>")
+            return 0
+        elif arg == "-c":
+            if i + 1 >= len(args):
+                sys.stderr.write("PlistBuddy: -c requires an argument\n")
+                return 1
+            commands.append(args[i + 1])
+            i += 2
+        elif plist_path is None:
+            plist_path = arg
+            i += 1
+        else:
+            sys.stderr.write(f"PlistBuddy: unexpected argument {arg}\n")
+            return 1
+
+    if not plist_path or not commands:
+        sys.stderr.write("Usage: PlistBuddy [-x] -c <command> <file.plist>\n")
+        return 1
+
+    data, fmt = load_plist(plist_path)
+    if xml_mode:
+        fmt = plistlib.FMT_XML
+
+    dirty = False
+    had_error = False
+    for cmd in commands:
+        try:
+            err, changed = run_command(data, cmd, xml_mode)
+            if err:
+                had_error = True
+            if changed:
+                dirty = True
+        except Exception as exc:
+            sys.stderr.write(f"PlistBuddy: {exc}\n")
+            had_error = True
+
+    if dirty:
+        save_plist(plist_path, data, fmt)
+
+    return 1 if had_error else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VERSION="${IOS_CI_VERSION:-0.1.0}"
+
+# shellcheck source=bin/ios-ci-env.sh
+source "${BIN_DIR}/ios-ci-env.sh"
+
+PYTHON_BIN="$IOS_CI_PYTHON"
+if [[ ! -x "$PYTHON_BIN" ]]; then
+  PYTHON_BIN="$(command -v python3)"
+fi
+
+usage() {
+  cat <<'EOF'
+Usage: ios-ci <command> [options]
+
+Commands:
+  verify            Verify toolchain, Darwin SDK, metadata plists, shims, and Python venv
+  build [options]   Bump version (optional), install Pods if needed, and build iOS Release .app
+  sign [options]    Stamp Xcode/SDK DT* metadata, validate assets, sign inside-out, and package .ipa
+  upload [options]  Upload a signed .ipa to TestFlight via App Store Connect Build Uploads API v4
+  release [options] Run verify -> build -> sign -> upload end-to-end
+  version           Print ios-ci CLI version
+  help              Show this help message
+
+Run 'ios-ci <command> --help' for command-specific options.
+EOF
+}
+
+run_release() {
+  local output_ipa="ios/build/export/app.ipa"
+  local build_args=()
+  local sign_args=()
+  local upload_args=()
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --output-ipa)
+        output_ipa="$2"
+        shift 2
+        ;;
+      --project-dir|--ios-dir|--workspace|--scheme|--configuration|--engine|--version-name|--build-number|--main-plist|--extra-plist)
+        build_args+=("$1" "$2")
+        shift 2
+        ;;
+      --no-version-bump)
+        build_args+=("$1")
+        shift
+        ;;
+      --expected-bundle-id|--main-profile-env|--main-profile-file|--main-entitlements|--extension|--extension-profiles-json-env|--require-app-group|--sdk-bundle|--rcodesign-bin)
+        sign_args+=("$1" "$2")
+        shift 2
+        ;;
+      --allow-beta-xcode)
+        sign_args+=("$1")
+        shift
+        ;;
+      --poll-seconds|--poll-interval)
+        upload_args+=("$1" "$2")
+        shift 2
+        ;;
+      -h|--help)
+        cat <<'EOF'
+Usage: ios-ci release [options]
+
+Runs: ios-ci verify -> ios-ci build -> ios-ci sign -> ios-ci upload.
+Accepts all flags from 'ios-ci build', 'ios-ci sign' (use --output-ipa), and 'ios-ci upload'.
+EOF
+        exit 0
+        ;;
+      *)
+        echo "Error: unknown option for 'ios-ci release': $1" >&2
+        exit 1
+        ;;
+    esac
+  done
+
+  _ios_ci_verify
+
+  local tmp_out
+  tmp_out="$(mktemp)"
+  trap 'rm -f "$tmp_out"' RETURN
+  GITHUB_OUTPUT="$tmp_out" bash "${BIN_DIR}/ios-ci-build.sh" "${build_args[@]}"
+
+  local app_path
+  app_path="$(sed -n 's/^app_path=//p' "$tmp_out" | tail -n1)"
+  if [[ -z "$app_path" || ! -d "$app_path" ]]; then
+    echo "Error: could not determine built .app path from ios-ci build." >&2
+    exit 1
+  fi
+
+  "$PYTHON_BIN" "${BIN_DIR}/ios-ci-sign.py" \
+    --app-path "$app_path" \
+    --output-ipa "$output_ipa" \
+    "${sign_args[@]}"
+
+  "$PYTHON_BIN" "${BIN_DIR}/ios-ci-upload.py" \
+    --ipa-path "$output_ipa" \
+    "${upload_args[@]}"
+}
+
+cmd="${1:-help}"
+if [[ $# -gt 0 ]]; then
+  shift
+fi
+
+case "$cmd" in
+  verify)
+    _ios_ci_verify
+    ;;
+  build)
+    exec bash "${BIN_DIR}/ios-ci-build.sh" "$@"
+    ;;
+  sign)
+    exec "$PYTHON_BIN" "${BIN_DIR}/ios-ci-sign.py" "$@"
+    ;;
+  upload)
+    exec "$PYTHON_BIN" "${BIN_DIR}/ios-ci-upload.py" "$@"
+    ;;
+  release)
+    run_release "$@"
+    ;;
+  version|--version)
+    echo "ios-ci ${VERSION}"
+    ;;
+  help|-h|--help)
+    usage
+    ;;
+  *)
+    echo "Error: unknown command '${cmd}'." >&2
+    usage >&2
+    exit 1
+    ;;
+esac

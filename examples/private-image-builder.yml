@@ -1,0 +1,48 @@
+# Example workflow for a PRIVATE image-builder repository that stores your Xcode.xip
+# (or downloads/mounts it on a self-hosted runner) and publishes private CI images to GHCR.
+#
+# Keep the resulting GHCR package private.
+name: Build Private iOS CI Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      xcode_xip_path:
+        description: 'Path to Xcode_27.x.xip accessible on the self-hosted runner'
+        required: true
+        type: string
+      image_tag:
+        description: 'Target tag in GHCR'
+        required: false
+        default: 'ubuntu26.04-swift6.4'
+        type: string
+      ci_repo_ref:
+        description: 'Git ref of mindelllo/rn-ios-linux-ci'
+        required: false
+        default: 'main'
+        type: string
+
+jobs:
+  build-image:
+    runs-on: [self-hosted, Linux]
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout rn-ios-linux-ci
+        uses: actions/checkout@v4
+        with:
+          repository: mindelllo/rn-ios-linux-ci
+          ref: ${{ inputs.ci_repo_ref }}
+
+      - name: Login to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Build, verify, and push private CI image
+        run: |
+          ./build-and-push.sh \
+            --xcode-xip "${{ inputs.xcode_xip_path }}" \
+            --image "ghcr.io/${{ github.repository_owner }}/rn-ios-linux-ci" \
+            --tag "${{ inputs.image_tag }}"

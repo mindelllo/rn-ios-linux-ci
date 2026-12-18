@@ -1,0 +1,27 @@
+# Example: React Native / Expo app WITHOUT app extensions
+name: Release iOS (Linux)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Optional CFBundleShortVersionString (empty increments patch; pass for minor/major bumps)'
+        required: false
+        type: string
+      build_number:
+        description: 'Optional CFBundleVersion (empty increments current build by +1)'
+        required: false
+        type: string
+
+jobs:
+  release-ios:
+    permissions:
+      contents: write
+      packages: read
+    uses: mindelllo/rn-ios-linux-ci/.github/workflows/ios-release.yml@main
+    with:
+      # Point to YOUR private image built from your own Apple Xcode.xip
+      image: ghcr.io/your-org/rn-ios-linux-ci:ubuntu26.04-swift6.4
+      version_name: ${{ inputs.version_name }}
+      build_number: ${{ inputs.build_number }}
+    secrets: inherit

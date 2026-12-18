@@ -1,0 +1,41 @@
+# Example: React Native / Expo app WITH an app extension and shared App Group
+#
+# Required secret format for APPLE_EXTENSION_PROFILES_JSON:
+# {
+#   "com.example.app.widget": {
+#     "profile_base64": "<base64-encoded App Store .mobileprovision>",
+#     "entitlements": "ios/WidgetExtension/WidgetExtension.entitlements"
+#   }
+# }
+name: Release iOS with Extensions (Linux)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Optional CFBundleShortVersionString (empty increments patch; pass for minor/major bumps)'
+        required: false
+        type: string
+      build_number:
+        description: 'Optional CFBundleVersion (empty increments current build by +1)'
+        required: false
+        type: string
+
+jobs:
+  release-ios:
+    permissions:
+      contents: write
+      packages: read
+    uses: mindelllo/rn-ios-linux-ci/.github/workflows/ios-release.yml@main
+    with:
+      # Point to YOUR private image built from your own Apple Xcode.xip
+      image: ghcr.io/your-org/rn-ios-linux-ci:ubuntu26.04-swift6.4
+      workspace: MyApp.xcworkspace
+      scheme: MyApp
+      version_name: ${{ inputs.version_name }}
+      build_number: ${{ inputs.build_number }}
+      extra_plists: ios/WidgetExtension/Info.plist
+      main_entitlements: ios/MyApp/MyApp.entitlements
+      require_app_groups: group.com.example.app
+      output_ipa: ios/build/export/MyApp.ipa
+    secrets: inherit

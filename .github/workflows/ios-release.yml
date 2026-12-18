@@ -1,0 +1,226 @@
+name: Reusable iOS Release (Linux)
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: 'Private container image URI (e.g. ghcr.io/<org>/rn-ios-linux-ci:ubuntu26.04-swift6.4)'
+        required: true
+        type: string
+      runs_on:
+        description: 'JSON array of runner labels'
+        required: false
+        default: '["self-hosted", "Linux"]'
+        type: string
+      workspace:
+        description: 'Optional .xcworkspace name or path (auto-detected if omitted)'
+        required: false
+        default: ''
+        type: string
+      scheme:
+        description: 'Optional Xcode scheme (defaults to workspace basename)'
+        required: false
+        default: ''
+        type: string
+      configuration:
+        description: 'Xcode build configuration'
+        required: false
+        default: 'Release'
+        type: string
+      xcodebuild_engine:
+        description: 'Build engine: xcbuild or swiftbuild'
+        required: false
+        default: 'xcbuild'
+        type: string
+      version_name:
+        description: 'Optional CFBundleShortVersionString (empty increments patch; pass for minor/major bumps)'
+        required: false
+        default: ''
+        type: string
+      build_number:
+        description: 'Optional positive integer CFBundleVersion (empty increments current build by +1)'
+        required: false
+        default: ''
+        type: string
+      no_version_bump:
+        description: 'Set true to keep Info.plist versions untouched'
+        required: false
+        default: false
+        type: boolean
+      main_plist:
+        description: 'Optional path to main app Info.plist'
+        required: false
+        default: ''
+        type: string
+      extra_plists:
+        description: 'Comma-separated list of additional Info.plists to version-sync (e.g. extensions)'
+        required: false
+        default: ''
+        type: string
+      main_entitlements:
+        description: 'Optional path to main app .entitlements file (auto-detected if omitted)'
+        required: false
+        default: ''
+        type: string
+      require_app_groups:
+        description: 'Comma-separated App Group IDs required in provisioning profiles'
+        required: false
+        default: ''
+        type: string
+      output_ipa:
+        description: 'Output path for the signed .ipa'
+        required: false
+        default: 'ios/build/export/app.ipa'
+        type: string
+      artifact_name:
+        description: 'GitHub Actions artifact name for the signed .ipa'
+        required: false
+        default: 'app-release-ipa'
+        type: string
+      upload_to_testflight:
+        description: 'Upload the signed .ipa to TestFlight via App Store Connect API'
+        required: false
+        default: true
+        type: boolean
+      commit_version_bump:
+        description: 'Commit and push updated Info.plist files back to the current branch after upload'
+        required: false
+        default: true
+        type: boolean
+      node_install_command:
+        description: 'Command to install JS dependencies (e.g. npm ci, yarn --frozen-lockfile, pnpm install --frozen-lockfile)'
+        required: false
+        default: 'npm ci'
+        type: string
+    secrets:
+      APPLE_P12_BASE64:
+        required: true
+      APPLE_P12_PASSWORD:
+        required: true
+      APPLE_MOBILEPROVISION_BASE64:
+        required: true
+      APPLE_DEVELOPMENT_TEAM_ID:
+        required: true
+      APPLE_EXTENSION_PROFILES_JSON:
+        description: 'Optional JSON map: {"com.example.app.ext": "<b64>" or {"profile_base64": "...", "entitlements": "..."}}'
+        required: false
+      APPLE_ISSUER_ID:
+        required: false
+      APPLE_API_KEY_ID:
+        required: false
+      APPLE_API_PRIVATE_KEY:
+        required: false
+      REGISTRY_USERNAME:
+        required: false
+      REGISTRY_PASSWORD:
+        required: false
+
+jobs:
+  release-ios:
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: write
+      packages: read
+    container:
+      image: ${{ inputs.image }}
+      credentials:
+        username: ${{ secrets.REGISTRY_USERNAME || github.actor }}
+        password: ${{ secrets.REGISTRY_PASSWORD || github.token }}
+      options: --ulimit nofile=65536:65536
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify iOS Linux CI toolchain
+        run: ios-ci verify
+
+      - name: Install JavaScript dependencies
+        run: ${{ inputs.node_install_command }}
+
+      - name: Cache CocoaPods and React Native Codegen
+        uses: actions/cache@v4
+        with:
+          path: |
+            ios/Pods
+            ios/build/generated
+          key: ios-linux-pods-v2-${{ hashFiles('ios/Podfile.lock') }}
+          restore-keys: |
+            ios-linux-pods-v2-
+
+      - name: Build iOS app
+        id: build_ios
+        env:
+          IOS_WORKSPACE: ${{ inputs.workspace }}
+          IOS_SCHEME: ${{ inputs.scheme }}
+          IOS_CONFIGURATION: ${{ inputs.configuration }}
+          XCODEBUILD_ENGINE: ${{ inputs.xcodebuild_engine }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          NO_VERSION_BUMP: ${{ inputs.no_version_bump }}
+          IOS_MAIN_PLIST: ${{ inputs.main_plist }}
+          IOS_EXTRA_PLISTS: ${{ inputs.extra_plists }}
+        run: ios-ci build
+
+      - name: Sign and package IPA
+        shell: bash
+        env:
+          APPLE_P12_BASE64: ${{ secrets.APPLE_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_MOBILEPROVISION_BASE64: ${{ secrets.APPLE_MOBILEPROVISION_BASE64 }}
+          APPLE_EXTENSION_PROFILES_JSON: ${{ secrets.APPLE_EXTENSION_PROFILES_JSON }}
+          APPLE_DEVELOPMENT_TEAM_ID: ${{ secrets.APPLE_DEVELOPMENT_TEAM_ID }}
+          INPUT_MAIN_ENTITLEMENTS: ${{ inputs.main_entitlements }}
+          INPUT_APP_GROUPS: ${{ inputs.require_app_groups }}
+          INPUT_APP_PATH: ${{ steps.build_ios.outputs.app_path }}
+          INPUT_OUTPUT_IPA: ${{ inputs.output_ipa }}
+        run: |
+          set -euo pipefail
+          args=(--app-path "$INPUT_APP_PATH" --output-ipa "$INPUT_OUTPUT_IPA")
+          if [[ -n "$INPUT_MAIN_ENTITLEMENTS" ]]; then
+            args+=(--main-entitlements "$INPUT_MAIN_ENTITLEMENTS")
+          fi
+          if [[ -n "$INPUT_APP_GROUPS" ]]; then
+            IFS=',' read -r -a groups <<< "$INPUT_APP_GROUPS"
+            for group in "${groups[@]}"; do
+              trimmed="$(printf '%s' "$group" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+              [[ -n "$trimmed" ]] && args+=(--require-app-group "$trimmed")
+            done
+          fi
+          ios-ci sign "${args[@]}"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: ${{ inputs.output_ipa }}
+
+      - name: Upload IPA to TestFlight
+        if: ${{ inputs.upload_to_testflight }}
+        env:
+          APPLE_ISSUER_ID: ${{ secrets.APPLE_ISSUER_ID }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: ios-ci upload --ipa-path "${{ inputs.output_ipa }}"
+
+      - name: Commit version bump
+        if: ${{ inputs.commit_version_bump && !inputs.no_version_bump }}
+        shell: bash
+        env:
+          UPDATED_PLISTS: ${{ steps.build_ios.outputs.updated_plists }}
+          BUMPED_VERSION: ${{ steps.build_ios.outputs.version_name }}
+          BUMPED_BUILD: ${{ steps.build_ios.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$PWD"
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          read -r -a plists <<< "$UPDATED_PLISTS"
+          git add "${plists[@]}"
+          if git diff --cached --quiet; then
+            echo "No Info.plist version changes to commit."
+            exit 0
+          fi
+          git commit -m "chore(ios): bump version to ${BUMPED_VERSION} (${BUMPED_BUILD})"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"

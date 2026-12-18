@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+OMARCHY_APPLE_DEV_DIR="${OMARCHY_APPLE_DEV_DIR:-$HOME/.local/share/omarchy-apple-dev}"
+REAL_CLANG="${OMARCHY_APPLE_DEV_DIR}/flutter/shims/clang-darwin.d/clang"
+
+has_target=0
+arch="arm64"
+sysroot=""
+prev=""
+
+for arg in "$@"; do
+  case "$arg" in
+    -target|--target|-target=*|--target=*) has_target=1 ;;
+  esac
+  if [[ "$prev" == "-arch" ]]; then
+    arch="$arg"
+  elif [[ "$prev" == "-isysroot" ]]; then
+    sysroot="$arg"
+  fi
+  prev="$arg"
+done
+
+extra=()
+if [[ "$has_target" -eq 0 ]]; then
+  sdk_hint="${sysroot:-${SDKROOT:-iphoneos}}"
+  sdk_hint="$(printf '%s' "$sdk_hint" | tr '[:upper:]' '[:lower:]')"
+  case "$sdk_hint" in
+    *iphonesimulator*) os="ios-simulator" ;;
+    *iphoneos*) os="ios" ;;
+    *appletvsimulator*) os="tvos-simulator" ;;
+    *appletvos*) os="tvos" ;;
+    *watchsimulator*) os="watchos-simulator" ;;
+    *watchos*) os="watchos" ;;
+    *xrsimulator*) os="xros-simulator" ;;
+    *xros*) os="xros" ;;
+    *macosx*) os="macos" ;;
+    *) os="ios" ;;
+  esac
+  extra+=(-target "${arch}-apple-${os}")
+fi
+
+exec "$REAL_CLANG" "${extra[@]}" "$@"

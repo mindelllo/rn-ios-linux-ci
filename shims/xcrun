@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SHIM_DIR="$(dirname "$(readlink -f "$0")")"
+OMARCHY_APPLE_DEV_DIR="${OMARCHY_APPLE_DEV_DIR:-$HOME/.local/share/omarchy-apple-dev}"
+REAL_XCRUN="${OMARCHY_APPLE_DEV_DIR}/flutter/shims/xcrun"
+
+sdk="${SDKROOT:-iphoneos}"
+find_mode=0
+positional=()
+orig_args=("$@")
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -sdk|--sdk)
+      if [[ $# -lt 2 ]]; then break; fi
+      sdk="$2"
+      shift 2
+      ;;
+    -find|--find|-f)
+      find_mode=1
+      shift
+      ;;
+    -toolchain|--toolchain)
+      if [[ $# -lt 2 ]]; then break; fi
+      shift 2
+      ;;
+    -log|--log|-verbose|--verbose|-no-cache|--no-cache|-kill-cache|--kill-cache)
+      shift
+      ;;
+    *)
+      positional+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if [[ "$find_mode" -eq 1 && ${#positional[@]} -ge 1 ]]; then
+  tool="${positional[0]}"
+  case "$tool" in
+    cc|clang|clang++)
+      echo "${SHIM_DIR}/clang-darwin-cc"
+      exit 0
+      ;;
+    *)
+      exec "$REAL_XCRUN" --sdk "$sdk" --find "$tool"
+      ;;
+  esac
+fi
+
+exec "$REAL_XCRUN" "${orig_args[@]}"
