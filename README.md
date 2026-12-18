@@ -1,4 +1,4 @@
-# rn-ios-linux-ci
+# React Native iOS CI for Linux (Ubuntu 26.04)
 
 Self-contained **Linux (Ubuntu 26.04)** Docker CI image builder, embedded CLI (`ios-ci`), and reusable GitHub Actions workflow to **build, sign, package, and upload React Native and Expo iOS apps to TestFlight** — with no macOS runner required.
 
