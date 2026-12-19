@@ -131,6 +131,13 @@ _ios_ci_verify() {
     failures=$((failures + 1))
   fi
 
+  if command -v rev >/dev/null 2>&1; then
+    echo "[OK] rev: $(command -v rev)"
+  else
+    echo "[FAIL] rev not found on PATH (install bsdextrautils)"
+    failures=$((failures + 1))
+  fi
+
   if command -v swift >/dev/null 2>&1; then
     echo "[OK] swift: $(swift --version | head -n1)"
   else

@@ -26,6 +26,7 @@ ENV PATH=${IOS_CI_ROOT}/bin:${IOS_CI_SHIMS_DIR}:${SWIFT_HOME}/usr/bin:${OMARCHY_
 RUN apt-get update -qq \
     && apt-get install -qq -y --no-install-recommends \
     binutils \
+    bsdextrautils \
     build-essential \
     bzip2 \
     ca-certificates \
@@ -80,7 +81,8 @@ RUN apt-get update -qq \
     zstd \
     && rm -rf /var/lib/apt/lists/* \
     && pkg-config --exists libimobiledevice-1.0 libimobiledevice-glue-1.0 \
-    && grep -q "idevice_events_subscribe" /usr/include/libimobiledevice/libimobiledevice.h
+    && grep -q "idevice_events_subscribe" /usr/include/libimobiledevice/libimobiledevice.h \
+    && command -v rev >/dev/null
 
 # Install Node.js 20 LTS into /usr/local
 RUN ARCH=$(dpkg --print-architecture) \
