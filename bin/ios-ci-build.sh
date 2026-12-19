@@ -308,25 +308,28 @@ hermes_enabled() {
 }
 
 write_xcode_env_local() {
-  local node_bin hermesc_bin=""
+  local node_bin hermesc_bin="" status_msg
   node_bin="$(command -v node || true)"
   if [[ -z "$node_bin" || ! -x "$node_bin" ]]; then
     echo "Error: node binary not found on PATH." >&2
     exit 1
   fi
 
-  {
-    printf 'export NODE_BINARY=%q\n' "$node_bin"
-    if hermesc_bin="$(find_linux_hermesc 2>/dev/null)"; then
+  if hermesc_bin="$(find_linux_hermesc 2>/dev/null)"; then
+    {
+      printf 'export NODE_BINARY=%q\n' "$node_bin"
       printf 'export HERMES_CLI_PATH=%q\n' "$hermesc_bin"
-      echo "Configured ${IOS_DIR}/.xcode.env.local (NODE_BINARY + Linux HERMES_CLI_PATH)."
-    elif hermes_enabled; then
-      echo "Error: Linux hermesc binary not found under node_modules. Ensure 'npm ci' completed or disable Hermes." >&2
-      exit 1
-    else
-      echo "Configured ${IOS_DIR}/.xcode.env.local (NODE_BINARY; Hermes disabled)."
-    fi
-  } > "${IOS_DIR}/.xcode.env.local"
+    } > "${IOS_DIR}/.xcode.env.local"
+    status_msg="Configured ${IOS_DIR}/.xcode.env.local (NODE_BINARY + Linux HERMES_CLI_PATH)."
+  elif hermes_enabled; then
+    echo "Error: Linux hermesc binary not found under node_modules. Ensure 'npm ci' completed or disable Hermes." >&2
+    exit 1
+  else
+    printf 'export NODE_BINARY=%q\n' "$node_bin" > "${IOS_DIR}/.xcode.env.local"
+    status_msg="Configured ${IOS_DIR}/.xcode.env.local (NODE_BINARY; Hermes disabled)."
+  fi
+
+  echo "$status_msg"
 }
 
 apply_repo_shims_and_patches() {

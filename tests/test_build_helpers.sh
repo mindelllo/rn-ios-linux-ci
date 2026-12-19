@@ -97,4 +97,18 @@ if pods_need_install; then
   exit 1
 fi
 
+# 9. write_xcode_env_local produces valid shell exports without status text
+mkdir -p "${tmp_root}/bin" "${PROJECT_DIR}/node_modules/react-native/sdks/hermesc/linux64-bin"
+printf '#!/usr/bin/env bash\nexit 0\n' > "${tmp_root}/bin/node"
+printf '#!/usr/bin/env bash\nexit 0\n' > "${PROJECT_DIR}/node_modules/react-native/sdks/hermesc/linux64-bin/hermesc"
+chmod +x "${tmp_root}/bin/node" "${PROJECT_DIR}/node_modules/react-native/sdks/hermesc/linux64-bin/hermesc"
+write_env_out="$(PATH="${tmp_root}/bin:${PATH}" write_xcode_env_local)"
+printf '%s\n' "$write_env_out" | grep -q "Configured ${IOS_DIR}/.xcode.env.local"
+bash -n "${IOS_DIR}/.xcode.env.local"
+if grep -q "Configured " "${IOS_DIR}/.xcode.env.local"; then
+  echo "FAIL: .xcode.env.local must not contain status log text" >&2
+  exit 1
+fi
+bash -c 'set -euo pipefail; source "$1"; test -x "$NODE_BINARY"; test -x "$HERMES_CLI_PATH"' _ "${IOS_DIR}/.xcode.env.local"
+
 echo "test_build_helpers.sh OK"
